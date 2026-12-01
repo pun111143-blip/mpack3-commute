@@ -1525,9 +1525,8 @@ const API_CONFIG = {
 const defaultData = {
   storeName: "엠팩3노래연습장",
   staffList: [
-    { id: "s1", name: "김보민", role: "목요일,토요일", wage: 10320, phone: "" },
-    { id: "s2", name: "이연우", role: "금요일,토요일,일요일", wage: 10320, phone: "" },
-    { id: "s3", name: "김슬비", role: "화요일,일요일", wage: 10320, phone: "" }
+    { id: "s1", name: "김보민", role: "화요일,목요일,토요일,일요일", wage: 10320, phone: "" },
+    { id: "s2", name: "이연우", role: "금요일,토요일,일요일", wage: 10320, phone: "" }
   ],
   records: {}
 };
@@ -2050,93 +2049,132 @@ function calculateWorkPay() {
 }
 
 /* ============ 구글 시트 동기화 ============ */
+/* 시트 [직원목록]을 기준으로 로컬 직원 목록을 맞춘다.
+   - 시트에 새로 추가된 직원 → 로컬에 추가
+   - 이미 있는 직원 → 시트의 요일(role)·시급(wage)·전화번호(phone)로 갱신
+     (이름으로 짝을 찾아 id는 그대로 유지 → 그 직원의 출퇴근 기록 연결이 끊기지 않는다)
+   - 시트에서 삭제된 직원 → 로컬에서도 제거
+   ★안전장치: 목록이 비어 있으면 '전부 삭제'가 아니라 '읽기 실패'로 보고 로컬 목록을 그대로 둔다. */
+function reconcileStaffWithSheet(sheetStaff) {
+  const valid = (Array.isArray(sheetStaff) ? sheetStaff : [])
+    .filter(s => s && typeof s.name === "string" && s.name.trim() !== "");
+  if (valid.length === 0) return false;
+
+  const prev = Array.isArray(appData.staffList) ? appData.staffList : [];
+  const before = JSON.stringify(prev);
+  const usedIds = new Set();
+  const next = [];
+
+  valid.forEach((s, idx) => {
+    const name = s.name.trim();
+    let local = prev.find(p => p && p.name === name && !usedIds.has(p.id));
+
+    if (!local) {
+      const newId = (s.id && !prev.some(p => p && p.id === s.id) && !usedIds.has(s.id))
+        ? s.id
+        : "s_" + Date.now() + "_" + idx;
+      local = {
+        id: newId,
+        name: name,
+        role: (s.role && String(s.role).trim()) || "직원",
+        wage: Number(s.wage) > 0 ? Number(s.wage) : 10320,
+        phone: (s.phone != null) ? String(s.phone).trim() : ""
+      };
+    } else {
+      // 시트 값이 비어 있으면 로컬에 있던 값을 지우지 않는다.
+      local.name = name;
+      local.role = (s.role && String(s.role).trim()) || local.role || "직원";
+      local.wage = Number(s.wage) > 0 ? Number(s.wage) : (Number(local.wage) || 10320);
+      local.phone = (s.phone != null && String(s.phone).trim() !== "")
+        ? String(s.phone).trim()
+        : (local.phone || "");
+    }
+
+    usedIds.add(local.id);
+    next.push(local);
+  });
+
+  if (JSON.stringify(next) === before) return false;
+  appData.staffList = next;
+  return true;
+}
+
 async function syncStaffFromGoogleSheets() {
   if (!API_CONFIG.url) return;
   try {
     const res = await fetch(`${API_CONFIG.url}?token=${encodeURIComponent(API_CONFIG.token)}`);
-    if (!res.ok) return;
+    if (!res.ok) return; // ★ 응답 실패 → 로컬 목록·기록 그대로 둔다
     const data = await res.json();
-    if (data && data.ok) {
-      const existingNames = new Set(appData.staffList.map(s => s.name));
-      let changed = false;
+    if (!data || data.ok !== true) return; // ★ 시트 읽기 실패 → 절대 직원을 지우지 않는다
+    let changed = false;
 
-      if (data.staffList && Array.isArray(data.staffList) && data.staffList.length > 0) {
-        data.staffList.forEach((s) => {
-          if (!existingNames.has(s.name)) {
-            appData.staffList.push({
-              id: s.id || ("s_" + (appData.staffList.length + 1)),
-              name: s.name,
-              role: s.role || "직원",
-              wage: Number(s.wage) || 10320,
-              phone: s.phone || ""
-            });
-            existingNames.add(s.name);
-            changed = true;
-          }
+    /* 1) 직원 목록 — 시트 [직원목록]이 기준 */
+    if (Array.isArray(data.staffList) && data.staffList.length > 0) {
+      if (reconcileStaffWithSheet(data.staffList)) changed = true;
+    } else if (Array.isArray(data.staffNames) && data.staffNames.length > 0) {
+      // staffList 없이 이름만 오는 옛 응답: 추가만 하고 삭제는 하지 않는다.
+      const namesSeen = new Set(appData.staffList.map(s => s.name));
+      data.staffNames.forEach((name, idx) => {
+        if (!name || namesSeen.has(name)) return;
+        appData.staffList.push({
+          id: "s_" + Date.now() + "_" + idx,
+          name: name,
+          role: "직원",
+          wage: 10320,
+          phone: ""
         });
-      } else if (data.staffNames && Array.isArray(data.staffNames) && data.staffNames.length > 0) {
-        data.staffNames.forEach(name => {
-          if (!existingNames.has(name)) {
-            appData.staffList.push({
-              id: "s_" + (appData.staffList.length + 1),
-              name: name,
-              role: "직원",
-              wage: 10320,
-              phone: ""
-            });
-            existingNames.add(name);
-            changed = true;
-          }
-        });
-      }
-      if (data.ok === true) {
-        // ★ 구글 시트를 유일한 기준으로 appData.records를 100% 재구성한다.
-        //   시트에서 지운 날짜·직원의 기록은 폰 저장소에서도 그대로 사라진다.
-        //   (시트 조회 자체가 실패했을 때 = data.ok !== true 이거나 네트워크 오류일 때만 로컬 기록 유지)
-        const sheetRecords = Array.isArray(data.records) ? data.records : [];
-        const rebuilt = {};
-
-        sheetRecords.forEach(r => {
-          if (!r.day || !r.name) return;
-          if (r.type !== '출근' && r.type !== '퇴근') return;
-
-          let staff = appData.staffList.find(s => s.name === r.name);
-          if (!staff) {
-            staff = {
-              id: 's_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
-              name: r.name,
-              role: '직원',
-              wage: r.rate || 10320,
-              phone: ''
-            };
-            appData.staffList.push(staff);
-            existingNames.add(staff.name);
-          }
-
-          if (!rebuilt[r.day]) rebuilt[r.day] = {};
-          if (!rebuilt[r.day][staff.id]) {
-            rebuilt[r.day][staff.id] = { clockIn: '', clockOut: '', hours: 0, pay: 0, memo: '' };
-          }
-          const target = rebuilt[r.day][staff.id];
-          if (r.type === '출근') {
-            target.clockIn = r.time;
-            if (r.memo && r.memo !== '-') target.memo = r.memo;
-          } else if (r.type === '퇴근') {
-            target.clockOut = r.time;
-            target.hours = r.hours || target.hours;
-            target.pay = r.pay || target.pay;
-            if (r.memo && r.memo !== '-') target.memo = r.memo;
-          }
-        });
-
-        appData.records = rebuilt;
+        namesSeen.add(name);
         changed = true;
+      });
+    }
+
+    const existingNames = new Set(appData.staffList.map(s => s.name));
+
+    // ★ 구글 시트를 유일한 기준으로 appData.records를 100% 재구성한다.
+    //   시트에서 지운 날짜·직원의 기록은 폰 저장소에서도 그대로 사라진다.
+    //   (시트 조회 자체가 실패했을 때 = data.ok !== true 이거나 네트워크 오류일 때만 로컬 기록 유지 — 위에서 이미 return)
+    const sheetRecords = Array.isArray(data.records) ? data.records : [];
+    const rebuilt = {};
+
+    sheetRecords.forEach(r => {
+      if (!r.day || !r.name) return;
+      if (r.type !== '출근' && r.type !== '퇴근') return;
+
+      let staff = appData.staffList.find(s => s.name === r.name);
+      if (!staff) {
+        staff = {
+          id: 's_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+          name: r.name,
+          role: '직원',
+          wage: r.rate || 10320,
+          phone: ''
+        };
+        appData.staffList.push(staff);
+        existingNames.add(staff.name);
       }
 
-      if (changed) {
-        saveData();
-        renderAll();
+      if (!rebuilt[r.day]) rebuilt[r.day] = {};
+      if (!rebuilt[r.day][staff.id]) {
+        rebuilt[r.day][staff.id] = { clockIn: '', clockOut: '', hours: 0, pay: 0, memo: '' };
       }
+      const target = rebuilt[r.day][staff.id];
+      if (r.type === '출근') {
+        target.clockIn = r.time;
+        if (r.memo && r.memo !== '-') target.memo = r.memo;
+      } else if (r.type === '퇴근') {
+        target.clockOut = r.time;
+        target.hours = r.hours || target.hours;
+        target.pay = r.pay || target.pay;
+        if (r.memo && r.memo !== '-') target.memo = r.memo;
+      }
+    });
+
+    appData.records = rebuilt;
+    changed = true;
+
+    if (changed) {
+      saveData();
+      renderAll();
     }
   } catch (err) {
     console.warn("Could not sync staff list:", err);
