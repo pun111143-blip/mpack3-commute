@@ -56,17 +56,24 @@ body.staff-mode {
 }
 
 /* Header */
+/* 좁은 폰 화면에서 가게명이 세로로 찌그러지지 않도록,
+   자리가 모자라면 버튼 3개가 아랫줄로 내려가게 한다. */
 .header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   padding: 4px 2px;
   gap: 8px;
 }
 .brand-title {
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+.brand-text {
   min-width: 0;
 }
 .brand-icon {
@@ -81,6 +88,22 @@ body.staff-mode {
   font-weight: 900;
   letter-spacing: -0.5px;
   color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brand-sub {
+  font-size: 11px;
+  color: var(--text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#headerOwnerActions {
+  flex: 0 0 auto;
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .store-edit-badge {
   font-size: 11px;
@@ -1275,9 +1298,9 @@ body.locked .lock-screen {
   <div class="header">
     <div class="brand-title">
       <div class="brand-icon">🎤</div>
-      <div>
+      <div class="brand-text">
         <div class="brand-name" id="storeNameDisplay">엠팩3노래연습장</div>
-        <div style="font-size:11px; color:var(--text-sub);">직원 출퇴근 &amp; 급여 확인 관리기</div>
+        <div class="brand-sub">직원 출퇴근 &amp; 급여 확인 관리기</div>
       </div>
     </div>
     <div id="headerOwnerActions" style="display:flex; gap:6px; align-items:center;">
